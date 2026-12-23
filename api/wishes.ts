@@ -1,7 +1,15 @@
+
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { sqlClient } from "./_db.js";
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+const PERIOD_START = "2026-12-28";
+const DAYS_COUNT = 14;
+const NEW_YEAR_INDEX = 4;
+
+export default async function handler(
+  req: VercelRequest,
+  res: VercelResponse
+) {
   try {
     const sql = sqlClient();
 
@@ -11,12 +19,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const expected = process.env.ADMIN_PASSWORD;
 
       if (!expected || password !== expected) {
-        return res.status(401).json({ error: "Нет доступа к удалению" });
+        return res.status(401).json({
+          error: "Нет доступа к удалению",
+        });
       }
 
       if (!employee_id || !week_start) {
         return res.status(400).json({
-          error: "Не указаны сотрудник и неделя",
+          error: "Не указаны сотрудник и период",
         });
       }
 
@@ -38,7 +48,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // Отправка или обновление пожелания
     if (req.method !== "POST") {
-      return res.status(405).json({ error: "Method not allowed" });
+      return res.status(405).json({
+        error: "Method not allowed",
+      });
     }
 
     const {
@@ -49,18 +61,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       hourly_rate,
     } = req.body || {};
 
-    if (
-      !employee_id ||
-      !week_start ||
-      !Array.isArray(days) ||
-      days.length !== 7
-    ) {
+    if (!employee_id || !week_start || !Array.isArray(days)) {
       return res.status(400).json({
-        error: "Нужно заполнить все семь дней",
+        error: "Не хватает данных для отправки",
       });
     }
 
-    for (const d of days) {
+    if (week_start !== PERIOD_START) {
+      return res.status(400).json({
+        error: "Сейчас принимаются пожелания только на период 28.12.2026–10.01.2027",
+      });
+    }
+
+    if (days.length !== DAYS_COUNT) {
+      return res.status(400).json({
+        error: "Нужно заполнить все 14 дней",
+      });
+    }
+
+    // 1 января — принудительно выходной для всех
+    const normalizedDays = days.map((day: any, index: number) => {
+      if (index === NEW_YEAR_INDEX) {
+        return {
+          off: true,
+          from: "",
+          to: "",
+          late: false,
+        };
+      }
+
+      return day;
+    });
+
+    // Проверка интервалов
+    for (const d of normalizedDays) {
       if (
         !d.off &&
         (!d.from ||
@@ -100,7 +134,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       VALUES (
         ${employee_id},
         ${week_start},
-        ${JSON.stringify(days)}::jsonb,
+        ${JSON.stringify(normalizedDays)}::jsonb,
         ${restriction_text},
         'submitted',
         NOW()
@@ -124,3 +158,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 }
+
